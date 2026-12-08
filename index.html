@@ -635,6 +635,36 @@
       background: rgba(167,139,250,0.08); border: 1px solid rgba(167,139,250,0.25);
       border-radius: var(--radius-md); padding: 16px 20px; margin-bottom: 20px;
     }
+
+    /* ── Real / Demo toggle, year picker, past years ── */
+    .acct-toggle { display:flex; gap:12px; margin-top:20px; }
+    .acct-btn {
+      min-width:140px; padding:12px 28px; border-radius:12px;
+      font-size:15px; font-weight:700; font-family:inherit; cursor:pointer;
+      background: var(--accent-green-dim); color: var(--accent-green);
+      border:2px solid var(--accent-green); transition: all 0.15s;
+    }
+    .acct-btn:hover { background: rgba(0,232,150,0.22); }
+    .acct-btn.active {
+      background: var(--accent-green); color:#0d1117;
+      box-shadow: 0 0 18px rgba(0,232,150,0.35);
+    }
+    .year-select { font-family:inherit; cursor:pointer; padding-right:10px; }
+    .year-select option { background:#1c2333; color:#e6edf3; }
+    .year-banner {
+      display:none; align-items:center; justify-content:space-between; gap:12px;
+      margin-bottom:18px; padding:12px 18px; border-radius:12px; font-size:14px;
+      background: rgba(79,142,247,0.10); border:1px solid rgba(79,142,247,0.35); color:#8fb4ff;
+    }
+    .year-banner button {
+      background: transparent; border:1px solid rgba(79,142,247,0.5); color:#8fb4ff;
+      border-radius:8px; padding:6px 12px; font-weight:600; cursor:pointer; font-family:inherit;
+    }
+    .history-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:16px; }
+    .history-card .hy-year { font-size:22px; font-weight:800; }
+    .history-card .hy-tag { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--text-muted); }
+    .history-card .hy-pnl { font-size:30px; font-weight:800; margin:10px 0 4px; }
+    .history-card .hy-meta { font-size:13px; color:var(--text-secondary); margin-bottom:14px; }
   </style>
 </head>
 <body>
@@ -667,6 +697,9 @@
     </div>
     <div class="nav-item" onclick="showPage('trades',this)">
       <span class="nav-icon">📋</span> All Trades
+    </div>
+    <div class="nav-item" onclick="showPage('history',this)">
+      <span class="nav-icon">🗂️</span> Past Years
     </div>
 
     <div class="nav-section-title">Analytics</div>
@@ -710,16 +743,19 @@
           <p>Your trading performance at a glance</p>
         </div>
         <div class="topbar-actions">
+          <select class="btn btn-secondary year-select" id="yearSelect" onchange="setYear(this.value)" title="Choose year"></select>
           <button class="btn btn-secondary" onclick="syncNotion()">🔄 Sync Now</button>
           <button class="btn btn-primary" onclick="showPage('setup', document.querySelector('.nav-item:last-child'))">⚙️ Setup</button>
         </div>
       </div>
 
+      <div class="year-banner" id="yearBanner"></div>
+
       <!-- Hero Row -->
       <div class="grid-hero section-gap">
         <div class="card hero-card">
           <div class="hero-icon">💵</div>
-          <div class="stat-label">Net Profit &amp; Loss</div>
+          <div class="stat-label" id="netLabel">Net Profit &amp; Loss</div>
           <div class="stat-value green" id="netPnl">$0.00</div>
           <div class="stat-sub" id="tradeCount">0 trades completed</div>
           <div class="hero-grid">
@@ -735,6 +771,10 @@
               <div class="mini-stat-label">Best Session</div>
               <div class="mini-stat-value" id="bestSession">—</div>
             </div>
+          </div>
+          <div class="acct-toggle">
+            <button class="acct-btn" id="acctReal" onclick="setAccount('real')">Real</button>
+            <button class="acct-btn" id="acctDemo" onclick="setAccount('demo')">Demo</button>
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:14px">
@@ -816,6 +856,17 @@
     </div>
 
     <!-- ═══════════════ CALENDAR PAGE ═══════════════ -->
+    <!-- ═══════════════ PAST YEARS PAGE ═══════════════ -->
+    <div class="page" id="page-history">
+      <div class="topbar">
+        <div class="topbar-title">
+          <h1>🗂️ Past Years</h1>
+          <p>Every year is saved. Click a year to open its trades, profits and charts.</p>
+        </div>
+      </div>
+      <div id="historyList"></div>
+    </div>
+
     <div class="page" id="page-calendar">
       <div class="topbar">
         <div class="topbar-title">
@@ -1094,6 +1145,10 @@
                 <label class="form-label">Date column name</label>
                 <input class="form-input" type="text" id="colDate" placeholder="Date" />
               </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label">Account column name (Real / Demo)</label>
+                <input class="form-input" type="text" id="colAccount" placeholder="Account Type" />
+              </div>
             </div>
           </div>
 
@@ -1272,7 +1327,10 @@
 // ══════════════════════════════════════════════════════
 //  STATE
 // ══════════════════════════════════════════════════════
-let trades = [];
+let trades = [];          // what the dashboard shows (filtered by account + year)
+let allTrades = [];       // everything synced from Notion
+let selectedAccount = localStorage.getItem('view_account') === 'real' ? 'real' : 'demo';
+let selectedYear = new Date().getFullYear();   // always opens on the current year
 let calYear = new Date().getFullYear();
 let calMonth = new Date().getMonth();
 let charts = {};
@@ -1298,6 +1356,99 @@ function showPage(id, el) {
   if(id === 'pairs') renderPairs();
   if(id === 'monthly') renderMonthly();
   if(id === 'analyst') loadAISettings();
+  if(id === 'history') renderHistory();
+}
+
+// ══════════════════════════════════════════════════════
+//  REAL / DEMO + YEAR FILTERS
+// ══════════════════════════════════════════════════════
+function normalizeAccount(txt) {
+  const v = (txt || '').toLowerCase();
+  if (v.includes('real') || v.includes('live')) return 'real';
+  if (v.includes('demo') || v.includes('paper')) return 'demo';
+  return '';
+}
+// Trades with no Account value are counted as Demo (so they never inflate Real results)
+function tradeAccount(t) { return t.account === 'real' ? 'real' : 'demo'; }
+function tradeYear(t) {
+  const d = new Date(t.date);
+  return isNaN(d) ? null : d.getFullYear();
+}
+function getAccountTrades() {
+  return allTrades.filter(t => tradeAccount(t) === selectedAccount);
+}
+function applyFilters() {
+  trades = getAccountTrades().filter(t => tradeYear(t) === selectedYear);
+  updateViewControls();
+}
+function setAccount(a) {
+  selectedAccount = a === 'real' ? 'real' : 'demo';
+  localStorage.setItem('view_account', selectedAccount);
+  applyFilters();
+  renderAll();
+}
+function setYear(y) {
+  selectedYear = parseInt(y, 10);
+  const nowYear = new Date().getFullYear();
+  calYear = selectedYear;
+  calMonth = selectedYear === nowYear ? new Date().getMonth() : 11;
+  applyFilters();
+  renderAll();
+}
+function openYear(y) {
+  setYear(y);
+  showPage('dashboard', document.querySelector('.nav-item[onclick*="dashboard"]'));
+}
+function updateViewControls() {
+  const nowYear = new Date().getFullYear();
+  document.getElementById('acctReal').classList.toggle('active', selectedAccount === 'real');
+  document.getElementById('acctDemo').classList.toggle('active', selectedAccount === 'demo');
+
+  const years = new Set([nowYear, selectedYear]);
+  allTrades.forEach(t => { const y = tradeYear(t); if (y) years.add(y); });
+  const sel = document.getElementById('yearSelect');
+  sel.innerHTML = [...years].sort((a,b) => b - a)
+    .map(y => `<option value="${y}">${y}${y === nowYear ? ' (current)' : ''}</option>`).join('');
+  sel.value = String(selectedYear);
+
+  const acctName = selectedAccount === 'real' ? 'Real account' : 'Demo account';
+  document.getElementById('netLabel').textContent = `Net Profit & Loss · ${acctName} · ${selectedYear}`;
+
+  const banner = document.getElementById('yearBanner');
+  if (selectedYear !== nowYear) {
+    banner.style.display = 'flex';
+    banner.innerHTML = `<span>📁 Viewing <b>${selectedYear}</b> (archived). Your ${nowYear} dashboard starts fresh.</span>
+      <button onclick="setYear(${nowYear})">Back to ${nowYear}</button>`;
+  } else {
+    banner.style.display = 'none';
+  }
+}
+function renderHistory() {
+  const el = document.getElementById('historyList');
+  const nowYear = new Date().getFullYear();
+  const acct = getAccountTrades();
+  const years = new Set([nowYear]);
+  acct.forEach(t => { const y = tradeYear(t); if (y) years.add(y); });
+  const acctName = selectedAccount === 'real' ? 'Real' : 'Demo';
+
+  const cards = [...years].sort((a,b) => b - a).map(y => {
+    const s = getStats(acct.filter(t => tradeYear(t) === y));
+    const count = acct.filter(t => tradeYear(t) === y).length;
+    const color = s.netPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)';
+    const sign = s.netPnl > 0 ? '+' : s.netPnl < 0 ? '-' : '';
+    const pf = isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : '∞';
+    return `<div class="card history-card">
+      <div class="hy-year">${y}</div>
+      <div class="hy-tag">${y === nowYear ? 'Current year' : 'Archived'}</div>
+      <div class="hy-pnl" style="color:${color}">${sign}$${Math.abs(s.netPnl).toFixed(2)}</div>
+      <div class="hy-meta">${count} trades · ${s.winRate}% win rate · PF ${pf}</div>
+      <button class="btn btn-primary" onclick="openYear(${y})">View ${y}</button>
+    </div>`;
+  }).join('');
+
+  el.innerHTML = `<div style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">
+    Showing <b>${acctName}</b> account results. Switch Real / Demo on the dashboard to see the other one.</div>
+    <div class="history-grid">${cards}</div>`;
 }
 
 // ══════════════════════════════════════════════════════
@@ -1314,6 +1465,7 @@ function getConfig() {
     colSession: localStorage.getItem('col_session') || 'Session',
     colDirection: localStorage.getItem('col_direction') || 'Direction',
     colDate: localStorage.getItem('col_date') || 'Date',
+    colAccount: localStorage.getItem('col_account') || 'Account Type',
   };
 }
 
@@ -1328,6 +1480,7 @@ function loadConfigIntoForm() {
   document.getElementById('colSession').value = c.colSession;
   document.getElementById('colDirection').value = c.colDirection;
   document.getElementById('colDate').value = c.colDate;
+  document.getElementById('colAccount').value = c.colAccount;
 }
 
 function saveConfig() {
@@ -1340,6 +1493,7 @@ function saveConfig() {
   localStorage.setItem('col_session', document.getElementById('colSession').value.trim() || 'Session');
   localStorage.setItem('col_direction', document.getElementById('colDirection').value.trim() || 'Direction');
   localStorage.setItem('col_date', document.getElementById('colDate').value.trim() || 'Date');
+  localStorage.setItem('col_account', document.getElementById('colAccount').value.trim() || 'Account Type');
   showToast('✅', 'Config saved! Syncing…', 'success');
   syncNotion();
 }
@@ -1347,6 +1501,7 @@ function saveConfig() {
 function clearConfig() {
   if(!confirm('Clear all saved data and trades?')) return;
   localStorage.clear();
+  allTrades = [];
   trades = [];
   loadConfigIntoForm();
   renderAll();
@@ -1405,20 +1560,21 @@ async function syncNotion() {
       cursor = data.next_cursor;
     }
 
-    trades = all.map(page => parseTrade(page, cfg)).filter(t => t !== null);
-    trades.sort((a,b) => new Date(b.date) - new Date(a.date));
+    allTrades = all.map(page => parseTrade(page, cfg)).filter(t => t !== null);
+    allTrades.sort((a,b) => new Date(b.date) - new Date(a.date));
 
     // Fetch page blocks (for images and inline notes) for recent trades only
-    const recentTrades = trades.slice(0, 50);
+    const recentTrades = allTrades.slice(0, 50);
     await fetchPageBlocks(recentTrades, cfg);
 
-    localStorage.setItem('cached_trades', JSON.stringify(trades));
+    localStorage.setItem('cached_trades', JSON.stringify(allTrades));
     localStorage.setItem('last_sync', new Date().toISOString());
 
     setSyncState('ok', 'Synced');
     updateLastSync();
+    applyFilters();
     renderAll();
-    showToast('✅', `Synced ${trades.length} trades from Notion!`, 'success');
+    showToast('✅', `Synced ${allTrades.length} trades from Notion!`, 'success');
   } catch(e) {
     console.error(e);
     setSyncState('error', 'Sync failed');
@@ -1430,7 +1586,7 @@ async function syncNotion() {
     // fall back to cache
     const cached = localStorage.getItem('cached_trades');
     if(cached) {
-      try { trades = JSON.parse(cached); renderAll(); } catch(e2) {}
+      try { allTrades = JSON.parse(cached); applyFilters(); renderAll(); } catch(e2) {}
     }
   } finally {
     showLoading(false);
@@ -1478,10 +1634,12 @@ function parseTrade(page, cfg) {
     let pnl = getNumber(cfg.colPnl);
     const notesCol = localStorage.getItem('col_notes') || 'Notes';
     const notes = getText(notesCol);
+    const accKey = Object.keys(props).find(k => k.toLowerCase() === (cfg.colAccount || '').toLowerCase()) || cfg.colAccount;
+    const account = normalizeAccount(getText(accKey));
 
     if(!pair && !status) return null;
 
-    return { pair, status, session, direction, pnl, date: dateStr, notes, id: page.id };
+    return { pair, status, session, direction, pnl, date: dateStr, notes, account, id: page.id };
   } catch(e) {
     console.warn('Failed to parse trade:', e);
     return null;
@@ -1623,7 +1781,7 @@ function renderDashboard() {
   const s = getStats(trades);
 
   const fmt = (n, forceSign=false) => {
-    const sign = forceSign && n > 0 ? '+' : '';
+    const sign = n > 0 ? (forceSign ? '+' : '') : n < 0 ? '-' : '';
     return sign + '$' + Math.abs(n).toFixed(2);
   };
 
@@ -2165,7 +2323,7 @@ function getPeriodTrades() {
     label = lastMonth.toLocaleString('default', { month:'long', year:'numeric' });
   }
 
-  const filtered = trades.filter(t => {
+  const filtered = getAccountTrades().filter(t => {
     if (!t.date) return false;
     const d = new Date(t.date);
     return d >= start && d <= end;
@@ -2277,7 +2435,8 @@ Respond ONLY with this exact JSON (no markdown, no extra text):
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01'
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
       },
       body: JSON.stringify({
         model: 'claude-sonnet-4-6',
@@ -2448,7 +2607,7 @@ function checkAutoGenerate() {
   const today = now.toDateString();
 
   if ((isSaturday || isLastDayOfMonth) && lastRun !== today) {
-    if (trades.length > 0 && localStorage.getItem('claude_api_key')) {
+    if (allTrades.length > 0 && localStorage.getItem('claude_api_key')) {
       setTimeout(() => {
         selectedPeriod = isSaturday ? 'thisweek' : 'thismonth';
         showPage('analyst', document.querySelector('.nav-item[onclick*="analyst"]'));
@@ -2474,15 +2633,17 @@ function copyWorkerCode() {
 function init() {
   loadConfigIntoForm();
   updateLastSync();
+  applyFilters();
 
   // Load from cache first for instant display
   const cached = localStorage.getItem('cached_trades');
   if(cached) {
     try {
-      trades = JSON.parse(cached);
+      allTrades = JSON.parse(cached);
+      applyFilters();
       renderAll();
       setSyncState('ok', 'Cached');
-    } catch(e) { trades = []; }
+    } catch(e) { allTrades = []; trades = []; }
   }
 
   // Auto-sync if fully configured
