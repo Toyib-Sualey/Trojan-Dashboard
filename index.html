@@ -637,17 +637,18 @@
     }
 
     /* ── Real / Demo toggle, year picker, past years ── */
-    .acct-toggle { display:flex; gap:12px; margin-top:20px; }
+    .acct-toggle { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; }
+    .acct-sep { width:1px; align-self:stretch; background:rgba(255,255,255,0.14); margin:0 4px; }
     .acct-btn {
-      min-width:140px; padding:12px 28px; border-radius:12px;
-      font-size:15px; font-weight:700; font-family:inherit; cursor:pointer;
+      min-width:72px; padding:6px 16px; border-radius:8px;
+      font-size:13px; font-weight:700; font-family:inherit; cursor:pointer;
       background: var(--accent-green-dim); color: var(--accent-green);
-      border:2px solid var(--accent-green); transition: all 0.15s;
+      border:1.5px solid var(--accent-green); transition: all 0.15s;
     }
     .acct-btn:hover { background: rgba(0,232,150,0.22); }
     .acct-btn.active {
       background: var(--accent-green); color:#0d1117;
-      box-shadow: 0 0 18px rgba(0,232,150,0.35);
+      box-shadow: 0 0 10px rgba(0,232,150,0.3);
     }
     .year-select { font-family:inherit; cursor:pointer; padding-right:10px; }
     .year-select option { background:#1c2333; color:#e6edf3; }
@@ -775,6 +776,9 @@
           <div class="acct-toggle">
             <button class="acct-btn" id="acctReal" onclick="setAccount('real')">Real</button>
             <button class="acct-btn" id="acctDemo" onclick="setAccount('demo')">Demo</button>
+            <span class="acct-sep"></span>
+            <button class="acct-btn" id="mktForex" onclick="setMarket('forex')">Forex</button>
+            <button class="acct-btn" id="mktOptions" onclick="setMarket('options')">Options</button>
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:14px">
@@ -1149,6 +1153,10 @@
                 <label class="form-label">Account column name (Real / Demo)</label>
                 <input class="form-input" type="text" id="colAccount" placeholder="Account Type" />
               </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label">Market column name (Forex / Options)</label>
+                <input class="form-input" type="text" id="colMarket" placeholder="Market" />
+              </div>
             </div>
           </div>
 
@@ -1330,6 +1338,7 @@
 let trades = [];          // what the dashboard shows (filtered by account + year)
 let allTrades = [];       // everything synced from Notion
 let selectedAccount = localStorage.getItem('view_account') === 'real' ? 'real' : 'demo';
+let selectedMarket = localStorage.getItem('view_market') === 'options' ? 'options' : 'forex';
 let selectedYear = new Date().getFullYear();   // always opens on the current year
 let calYear = new Date().getFullYear();
 let calMonth = new Date().getMonth();
@@ -1370,12 +1379,20 @@ function normalizeAccount(txt) {
 }
 // Trades with no Account value are counted as Demo (so they never inflate Real results)
 function tradeAccount(t) { return t.account === 'real' ? 'real' : 'demo'; }
+function normalizeMarket(txt) {
+  const v = (txt || '').toLowerCase().trim();
+  if (v.includes('option')) return 'options';
+  if (v.includes('forex') || v === 'fx') return 'forex';
+  return '';
+}
+// Trades with no Market value are counted as Forex
+function tradeMarket(t) { return t.market === 'options' ? 'options' : 'forex'; }
 function tradeYear(t) {
   const d = new Date(t.date);
   return isNaN(d) ? null : d.getFullYear();
 }
 function getAccountTrades() {
-  return allTrades.filter(t => tradeAccount(t) === selectedAccount);
+  return allTrades.filter(t => tradeAccount(t) === selectedAccount && tradeMarket(t) === selectedMarket);
 }
 function applyFilters() {
   trades = getAccountTrades().filter(t => tradeYear(t) === selectedYear);
@@ -1384,6 +1401,12 @@ function applyFilters() {
 function setAccount(a) {
   selectedAccount = a === 'real' ? 'real' : 'demo';
   localStorage.setItem('view_account', selectedAccount);
+  applyFilters();
+  renderAll();
+}
+function setMarket(m) {
+  selectedMarket = m === 'options' ? 'options' : 'forex';
+  localStorage.setItem('view_market', selectedMarket);
   applyFilters();
   renderAll();
 }
@@ -1403,6 +1426,8 @@ function updateViewControls() {
   const nowYear = new Date().getFullYear();
   document.getElementById('acctReal').classList.toggle('active', selectedAccount === 'real');
   document.getElementById('acctDemo').classList.toggle('active', selectedAccount === 'demo');
+  document.getElementById('mktForex').classList.toggle('active', selectedMarket === 'forex');
+  document.getElementById('mktOptions').classList.toggle('active', selectedMarket === 'options');
 
   const years = new Set([nowYear, selectedYear]);
   allTrades.forEach(t => { const y = tradeYear(t); if (y) years.add(y); });
@@ -1412,7 +1437,7 @@ function updateViewControls() {
   sel.value = String(selectedYear);
 
   const acctName = selectedAccount === 'real' ? 'Real account' : 'Demo account';
-  document.getElementById('netLabel').textContent = `Net Profit & Loss · ${acctName} · ${selectedYear}`;
+  document.getElementById('netLabel').textContent = `Net Profit & Loss · ${acctName} · ${selectedMarket === 'options' ? 'Options' : 'Forex'} · ${selectedYear}`;
 
   const banner = document.getElementById('yearBanner');
   if (selectedYear !== nowYear) {
@@ -1429,7 +1454,7 @@ function renderHistory() {
   const acct = getAccountTrades();
   const years = new Set([nowYear]);
   acct.forEach(t => { const y = tradeYear(t); if (y) years.add(y); });
-  const acctName = selectedAccount === 'real' ? 'Real' : 'Demo';
+  const acctName = (selectedAccount === 'real' ? 'Real' : 'Demo') + ' · ' + (selectedMarket === 'options' ? 'Options' : 'Forex');
 
   const cards = [...years].sort((a,b) => b - a).map(y => {
     const s = getStats(acct.filter(t => tradeYear(t) === y));
@@ -1447,7 +1472,7 @@ function renderHistory() {
   }).join('');
 
   el.innerHTML = `<div style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">
-    Showing <b>${acctName}</b> account results. Switch Real / Demo on the dashboard to see the other one.</div>
+    Showing <b>${acctName}</b> results. Switch Real / Demo or Forex / Options on the dashboard to see the others.</div>
     <div class="history-grid">${cards}</div>`;
 }
 
@@ -1466,6 +1491,7 @@ function getConfig() {
     colDirection: localStorage.getItem('col_direction') || 'Direction',
     colDate: localStorage.getItem('col_date') || 'Date',
     colAccount: localStorage.getItem('col_account') || 'Account Type',
+    colMarket: localStorage.getItem('col_market') || 'Market',
   };
 }
 
@@ -1481,6 +1507,7 @@ function loadConfigIntoForm() {
   document.getElementById('colDirection').value = c.colDirection;
   document.getElementById('colDate').value = c.colDate;
   document.getElementById('colAccount').value = c.colAccount;
+  document.getElementById('colMarket').value = c.colMarket;
 }
 
 function saveConfig() {
@@ -1494,6 +1521,7 @@ function saveConfig() {
   localStorage.setItem('col_direction', document.getElementById('colDirection').value.trim() || 'Direction');
   localStorage.setItem('col_date', document.getElementById('colDate').value.trim() || 'Date');
   localStorage.setItem('col_account', document.getElementById('colAccount').value.trim() || 'Account Type');
+  localStorage.setItem('col_market', document.getElementById('colMarket').value.trim() || 'Market');
   showToast('✅', 'Config saved! Syncing…', 'success');
   syncNotion();
 }
@@ -1634,12 +1662,21 @@ function parseTrade(page, cfg) {
     let pnl = getNumber(cfg.colPnl);
     const notesCol = localStorage.getItem('col_notes') || 'Notes';
     const notes = getText(notesCol);
-    const accKey = Object.keys(props).find(k => k.toLowerCase() === (cfg.colAccount || '').toLowerCase()) || cfg.colAccount;
+    const findKey = (names) => {
+      for (const n of names) {
+        const k = Object.keys(props).find(k => k.toLowerCase() === (n || '').toLowerCase());
+        if (k) return k;
+      }
+      return names[0];
+    };
+    const accKey = findKey([cfg.colAccount, 'Account Type', 'Account']);
     const account = normalizeAccount(getText(accKey));
+    const mktKey = findKey([cfg.colMarket, 'Market', 'Market Type']);
+    const market = normalizeMarket(getText(mktKey));
 
     if(!pair && !status) return null;
 
-    return { pair, status, session, direction, pnl, date: dateStr, notes, account, id: page.id };
+    return { pair, status, session, direction, pnl, date: dateStr, notes, account, market, id: page.id };
   } catch(e) {
     console.warn('Failed to parse trade:', e);
     return null;
